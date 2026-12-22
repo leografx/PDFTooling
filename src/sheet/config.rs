@@ -287,12 +287,24 @@ pub struct BindingCfg {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Layout {
-    /// Flat pieces: space between trims. Default 2 × bleed.
+    /// Flat pieces: space between trims, both directions. Default 2 × bleed.
     pub gutter: Option<f64>,
-    /// Signatures: space on head/face fold lines. Default 2 × bleed.
+    /// Flat pieces: space between columns (overrides `gutter` across the sheet).
+    pub gutter_x: Option<f64>,
+    /// Flat pieces: space between rows (overrides `gutter` down the sheet).
+    pub gutter_y: Option<f64>,
+    /// Signatures: space on head/face fold lines, both directions. Default 2 × bleed.
     pub fold_gap: Option<f64>,
-    /// Between signatures / blocks. Default 2 × bleed.
+    /// Signatures: space between page columns (vertical folds), pages upright.
+    pub fold_gap_x: Option<f64>,
+    /// Signatures: space between page rows (horizontal folds), pages upright.
+    pub fold_gap_y: Option<f64>,
+    /// Between signatures / blocks, both directions. Default 2 × bleed.
     pub block_gap: Option<f64>,
+    /// Between signatures / blocks side by side.
+    pub block_gap_x: Option<f64>,
+    /// Between signatures / blocks above each other.
+    pub block_gap_y: Option<f64>,
     pub fill: Fill,
     /// Put different signatures / pieces on the same sheet.
     pub gang: bool,
@@ -455,8 +467,14 @@ impl Default for Layout {
     fn default() -> Self {
         Layout {
             gutter: None,
+            gutter_x: None,
+            gutter_y: None,
             fold_gap: None,
+            fold_gap_x: None,
+            fold_gap_y: None,
             block_gap: None,
+            block_gap_x: None,
+            block_gap_y: None,
             fill: Fill::Repeat,
             gang: true,
             one_signature_per_sheet: false,
@@ -545,6 +563,16 @@ impl Job {
             anyhow::ensure!(d >= 0.0, "marks.signature.edge_distance must be >= 0");
         }
         anyhow::ensure!(self.binding.lip >= 0.0, "binding.lip must be >= 0");
+        let l = &self.layout;
+        for (name, v) in [
+            ("gutter", l.gutter), ("gutter_x", l.gutter_x), ("gutter_y", l.gutter_y),
+            ("fold_gap", l.fold_gap), ("fold_gap_x", l.fold_gap_x), ("fold_gap_y", l.fold_gap_y),
+            ("block_gap", l.block_gap), ("block_gap_x", l.block_gap_x), ("block_gap_y", l.block_gap_y),
+        ] {
+            if let Some(v) = v {
+                anyhow::ensure!(v >= 0.0, "layout.{name} must be >= 0");
+            }
+        }
         anyhow::ensure!(self.binding.creep >= 0.0 && self.binding.paper_caliper >= 0.0, "binding.creep and binding.paper_caliper must be >= 0 (use creep_direction = \"out\" to reverse)");
         if self.binding.lip > 0.0 && self.binding.lip_side == Folio::None {
             log::warn!("binding.lip is set but binding.lip_side = \"none\" — no lip added (use \"low\" or \"high\")");
@@ -631,6 +659,11 @@ blank_pages = "end"        # end | before_back_cover   (where padding pages go)
 # gutter    = 0.25         # flat pieces, trim to trim   (default 2 × bleed)
 # fold_gap  = 0.25         # signature head/face folds   (default 2 × bleed; spine is always 0)
 # block_gap = 0.25         # between signatures/blocks   (default 2 × bleed)
+#   Each one can be split by direction; _x / _y override the plain value:
+# gutter_x  = 0.25         #   between columns (across the sheet)
+# gutter_y  = 0.125        #   between rows (down the sheet)
+# fold_gap_x / fold_gap_y  #   between page columns / page rows of a signature, pages upright
+# block_gap_x / block_gap_y
 fill   = "repeat"          # repeat | blank  — what goes in spare positions
 gang   = true              # different signatures/pieces may share a sheet
 one_signature_per_sheet = false   # true = 1 folding sheet per signature: each sheet carries one

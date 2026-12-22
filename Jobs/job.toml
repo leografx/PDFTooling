@@ -47,6 +47,11 @@ blank_pages = "end"        # end | before_back_cover   (where padding pages go)
 # gutter    = 0.25         # flat pieces, trim to trim   (default 2 × bleed)
 # fold_gap  = 0.25         # signature head/face folds   (default 2 × bleed; spine is always 0)
 # block_gap = 0.25         # between signatures/blocks   (default 2 × bleed)
+#   Each one can be split by direction; _x / _y override the plain value:
+# gutter_x  = 0.25         #   between columns (across the sheet)
+# gutter_y  = 0.125        #   between rows (down the sheet)
+# fold_gap_x / fold_gap_y  #   between page columns / page rows of a signature, pages upright
+# block_gap_x / block_gap_y
 fill   = "repeat"          # repeat | blank  — what goes in spare positions
 gang   = false              # different signatures/pieces may share a sheet
 one_signature_per_sheet = false   # true = 1 folding sheet per signature: each sheet carries one

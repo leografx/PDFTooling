@@ -143,24 +143,37 @@ pub struct Spot {
     pub rot: bool,
 }
 
-fn grid(aw: f64, ah: f64, w: f64, h: f64, gap: f64) -> (usize, usize) {
+/// Space between neighbours: `x` between columns, `y` between rows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gap2 {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Gap2 {
+    pub fn both(v: f64) -> Gap2 {
+        Gap2 { x: v, y: v }
+    }
+}
+
+fn grid(aw: f64, ah: f64, w: f64, h: f64, gap: Gap2) -> (usize, usize) {
     if w > aw + EPS || h > ah + EPS || w <= 0.0 || h <= 0.0 {
         return (0, 0);
     }
-    (((aw + gap + EPS) / (w + gap)).floor() as usize, ((ah + gap + EPS) / (h + gap)).floor() as usize)
+    (((aw + gap.x + EPS) / (w + gap.x)).floor() as usize, ((ah + gap.y + EPS) / (h + gap.y)).floor() as usize)
 }
 
-fn fill_grid(out: &mut Vec<Spot>, x0: f64, y0: f64, nx: usize, ny: usize, w: f64, h: f64, gap: f64, rot: bool) {
+fn fill_grid(out: &mut Vec<Spot>, x0: f64, y0: f64, nx: usize, ny: usize, w: f64, h: f64, gap: Gap2, rot: bool) {
     for j in 0..ny {
         for i in 0..nx {
-            out.push(Spot { x: x0 + i as f64 * (w + gap), y: y0 + j as f64 * (h + gap), rot });
+            out.push(Spot { x: x0 + i as f64 * (w + gap.x), y: y0 + j as f64 * (h + gap.y), rot });
         }
     }
 }
 
 /// Fit as many `bw × bh` blocks as possible in `aw × ah` (origin 0,0).
 /// Returns spots and a human-readable note about rotation.
-pub fn arrange(aw: f64, ah: f64, bw: f64, bh: f64, gap: f64, allow_rot: bool, mixed: bool) -> (Vec<Spot>, Option<String>) {
+pub fn arrange(aw: f64, ah: f64, bw: f64, bh: f64, gap: Gap2, allow_rot: bool, mixed: bool) -> (Vec<Spot>, Option<String>) {
     let (ux, uy) = grid(aw, ah, bw, bh, gap);
     let (rx, ry) = grid(aw, ah, bh, bw, gap);
     let up = ux * uy;
@@ -173,25 +186,25 @@ pub fn arrange(aw: f64, ah: f64, bw: f64, bh: f64, gap: f64, allow_rot: bool, mi
         let (mx, my) = grid(aw, ah, mw, mh, gap);
         // columns of main + strip on the right
         for k in 1..mx {
-            let sw = aw - k as f64 * (mw + gap);
+            let sw = aw - k as f64 * (mw + gap.x);
             let (sx, sy) = grid(sw, ah, ow, oh, gap);
             let n = k * my + sx * sy;
             if n > best_mixed.0 && sx * sy > 0 {
                 let mut v = Vec::new();
                 fill_grid(&mut v, 0.0, 0.0, k, my, mw, mh, gap, main_rot);
-                fill_grid(&mut v, k as f64 * (mw + gap), 0.0, sx, sy, ow, oh, gap, !main_rot);
+                fill_grid(&mut v, k as f64 * (mw + gap.x), 0.0, sx, sy, ow, oh, gap, !main_rot);
                 best_mixed = (n, v);
             }
         }
         // rows of main + strip on top
         for k in 1..my {
-            let sh = ah - k as f64 * (mh + gap);
+            let sh = ah - k as f64 * (mh + gap.y);
             let (sx, sy) = grid(aw, sh, ow, oh, gap);
             let n = k * mx + sx * sy;
             if n > best_mixed.0 && sx * sy > 0 {
                 let mut v = Vec::new();
                 fill_grid(&mut v, 0.0, 0.0, mx, k, mw, mh, gap, main_rot);
-                fill_grid(&mut v, 0.0, k as f64 * (mh + gap), sx, sy, ow, oh, gap, !main_rot);
+                fill_grid(&mut v, 0.0, k as f64 * (mh + gap.y), sx, sy, ow, oh, gap, !main_rot);
                 best_mixed = (n, v);
             }
         }
@@ -392,9 +405,15 @@ pub fn plan(inp: &Inputs) -> Result<Plan> {
         notes.push(format!("pages {odd:?} differ in size from page 1; they are centred in page-1-sized positions"));
     }
 
-    let gutter = job.layout.gutter.map(|v| job.pt(v)).unwrap_or(2.0 * bleed);
-    let fold_gap = job.layout.fold_gap.map(|v| job.pt(v)).unwrap_or(2.0 * bleed);
-    let block_gap = job.layout.block_gap.map(|v| job.pt(v)).unwrap_or(2.0 * bleed);
+    // each gap: `_x` / `_y` override the plain value, which defaults to 2 × bleed
+    let gap2 = |both: Option<f64>, x: Option<f64>, y: Option<f64>| {
+        let pick = |one: Option<f64>| one.or(both).map(|v| job.pt(v)).unwrap_or(2.0 * bleed);
+        Gap2 { x: pick(x), y: pick(y) }
+    };
+    let l = &job.layout;
+    let gutter = gap2(l.gutter, l.gutter_x, l.gutter_y);
+    let fold_gap = gap2(l.fold_gap, l.fold_gap_x, l.fold_gap_y);
+    let block_gap = gap2(l.block_gap, l.block_gap_x, l.block_gap_y);
     let duplex = job.press.work_style.duplex();
     let flip = job.flip();
     let binding = job.binding.style;
@@ -464,7 +483,7 @@ pub fn plan(inp: &Inputs) -> Result<Plan> {
             let mut ok = true;
             let mut min_copies = usize::MAX;
             for (&size, count) in count_sizes(&parts).iter() {
-                let t = fold::signature(size, pw, ph, job.binding.edge, spine_gap, fold_gap, lip);
+                let t = fold::signature(size, pw, ph, job.binding.edge, spine_gap, (fold_gap.x, fold_gap.y), lip);
                 let mixed = job.layout.mixed_rotation && !job.layout.one_signature_per_sheet;
                 let (spots, _) = arrange(fr.area.w(), fr.area.h(), t.w, t.h, block_gap, job.layout.allow_rotation, mixed);
                 if spots.is_empty() {
@@ -529,7 +548,7 @@ pub fn plan(inp: &Inputs) -> Result<Plan> {
         let mut tpl_of = std::collections::BTreeMap::new();
         for &s in &parts {
             tpl_of.entry(s).or_insert_with(|| {
-                templates.push(fold::signature(s, pw, ph, job.binding.edge, spine_gap, fold_gap, lip));
+                templates.push(fold::signature(s, pw, ph, job.binding.edge, spine_gap, (fold_gap.x, fold_gap.y), lip));
                 templates.len() - 1
             });
         }
@@ -668,6 +687,12 @@ pub fn plan(inp: &Inputs) -> Result<Plan> {
             (h_fixed, spots.len(), spots)
         };
         notes.push(format!("{}: {} per sheet", tpl.label, spots_per_sheet));
+        if binding.folded() && (fold_gap.x - fold_gap.y).abs() > EPS && spots.iter().any(|s| s.rot) {
+            notes.push(format!(
+                "{}: signatures are turned 90° on this sheet, so fold_gap_x (measured with pages upright) runs down the sheet and fold_gap_y across",
+                tpl.label
+            ));
+        }
         // fill positions in reading order (top row first, left to right) so
         // cut stacks and repeats run the way the sheet is read
         let mut spots = spots;
@@ -785,7 +810,7 @@ fn describe_parts(parts: &[usize]) -> String {
 }
 
 /// Roll media: width fixed, length grows. Returns (sheet length, units per sheet, spots).
-fn roll_layout(job: &Job, w: f64, bleed: f64, tpl: &Template, gap: f64, units: usize, notes: &mut Vec<String>) -> Result<(f64, usize, Vec<Spot>)> {
+fn roll_layout(job: &Job, w: f64, bleed: f64, tpl: &Template, gap: Gap2, units: usize, notes: &mut Vec<String>) -> Result<(f64, usize, Vec<Spot>)> {
     // measure the frame with a tall dummy sheet to get side reserves
     let tall = 1.0e6;
     let fr = frame(job, w, tall, bleed);
@@ -804,13 +829,13 @@ fn roll_layout(job: &Job, w: f64, bleed: f64, tpl: &Template, gap: f64, units: u
         let mut rows = units.div_ceil(nx);
         if job.sheet.max_length > 0.0 {
             let usable = job.pt(job.sheet.max_length) - below - above;
-            let cap = ((usable + gap + EPS) / (bh + gap)).floor() as usize;
+            let cap = ((usable + gap.y + EPS) / (bh + gap.y)).floor() as usize;
             if cap == 0 {
                 continue;
             }
             rows = rows.min(cap);
         }
-        let len = rows as f64 * (bh + gap) - gap;
+        let len = rows as f64 * (bh + gap.y) - gap.y;
         if best.is_none_or(|b| len < b.0) {
             best = Some((len, rot, nx, rows));
         }
@@ -823,10 +848,10 @@ fn roll_layout(job: &Job, w: f64, bleed: f64, tpl: &Template, gap: f64, units: u
     // top row first so a part-filled last sheet starts at the head
     for j in 0..rows {
         for i in 0..nx {
-            spots.push(Spot { x: fr.area.x0 + i as f64 * (bw + gap), y: fr.area.y1 - bh - j as f64 * (bh + gap), rot });
+            spots.push(Spot { x: fr.area.x0 + i as f64 * (bw + gap.x), y: fr.area.y1 - bh - j as f64 * (bh + gap.y), rot });
         }
     }
-    let used_w = nx as f64 * (bw + gap) - gap;
+    let used_w = nx as f64 * (bw + gap.x) - gap.x;
     let dx = (fr.area.w() - used_w) / 2.0;
     for s in spots.iter_mut() {
         s.x += dx;
@@ -934,7 +959,7 @@ fn rotate_in_cell(m: &Mat, rot_cw: i32, pw: f64, ph: f64) -> Mat {
     pre.then(m)
 }
 
-fn apply_map(plan: &mut Plan, map: &[MapSheet], job: &Job, gutter: f64) -> Result<()> {
+fn apply_map(plan: &mut Plan, map: &[MapSheet], job: &Job, gutter: Gap2) -> Result<()> {
     anyhow::ensure!(!map.is_empty(), "pages.map is empty");
     let auto = std::mem::take(&mut plan.sheets);
     let (pw, ph) = (plan.page_w, plan.page_h);
@@ -966,8 +991,8 @@ fn apply_map(plan: &mut Plan, map: &[MapSheet], job: &Job, gutter: f64) -> Resul
     }
     if fallback > 0 {
         plan.notes.push(format!(
-            "page map: {fallback} sheet(s) didn't match the auto layout's slot count and use a plain grid (gutter {:.4} {})",
-            gutter / job.pt(1.0), job.units.label()
+            "page map: {fallback} sheet(s) didn't match the auto layout's slot count and use a plain grid (gutter {:.4} × {:.4} {})",
+            gutter.x / job.pt(1.0), gutter.y / job.pt(1.0), job.units.label()
         ));
     }
     plan.notes.push(format!("page map applied: {} sheet(s)", out.len()));
@@ -976,7 +1001,7 @@ fn apply_map(plan: &mut Plan, map: &[MapSheet], job: &Job, gutter: f64) -> Resul
 }
 
 /// A plain grid of page-sized cells for a manual sheet that doesn't match the auto layout.
-fn manual_grid(job: &Job, plan: &Plan, ms: &MapSheet, gutter: f64) -> Result<SheetPlan> {
+fn manual_grid(job: &Job, plan: &Plan, ms: &MapSheet, gutter: Gap2) -> Result<SheetPlan> {
     let n = ms.0.len().max(ms.1.len());
     let w = job.pt(job.sheet.width);
     let h = if job.sheet.height > 0.0 { job.pt(job.sheet.height) } else { plan.sheets.first().map(|s| s.h).unwrap_or(w) };
@@ -990,7 +1015,7 @@ fn manual_grid(job: &Job, plan: &Plan, ms: &MapSheet, gutter: f64) -> Result<She
     for j in 0..rows {
         for i in 0..cols {
             if spots.len() < n {
-                spots.push(Spot { x: i as f64 * (pw + gutter), y: (rows - 1 - j) as f64 * (ph + gutter), rot: false });
+                spots.push(Spot { x: i as f64 * (pw + gutter.x), y: (rows - 1 - j) as f64 * (ph + gutter.y), rot: false });
             }
         }
     }
@@ -1047,10 +1072,10 @@ mod tests {
     #[test]
     fn mixed_rotation_beats_uniform() {
         // 10 × 7 area, 3 × 2 blocks: uniform 3×3=9, rotated 5×2=10 … mixed should be ≥
-        let (spots, _) = arrange(10.0, 7.0, 3.0, 2.0, 0.0, true, true);
+        let (spots, _) = arrange(10.0, 7.0, 3.0, 2.0, Gap2::both(0.0), true, true);
         assert!(spots.len() >= 10);
         // classic case: 11 × 8 with 3 × 2: uniform 3×4=12, rotated 5×2=10, mixed 3 cols×4 + strip 2 wide × 8 → 2×...
-        let (s2, note) = arrange(11.0, 8.0, 3.0, 2.0, 0.0, true, true);
+        let (s2, note) = arrange(11.0, 8.0, 3.0, 2.0, Gap2::both(0.0), true, true);
         assert!(s2.len() >= 14, "got {} {:?}", s2.len(), note);
         // no overlaps
         for (i, a) in s2.iter().enumerate() {
@@ -1092,5 +1117,71 @@ mod tests {
         // verso (spine on the right): face at x = 0 moves right
         let c = creep_matrix(CreepMethod::Shift, 5.0, (1.0, 0.0), 100.0, 140.0);
         assert!((c.apply(0.0, 0.0).0 - 5.0).abs() < 1e-9);
+    }
+
+    fn flat_plan(toml_src: &str) -> Plan {
+        let job: Job = toml::from_str(toml_src).unwrap();
+        job.validate().unwrap();
+        // 4 × 6 in pages with 0.125 in bleed
+        let trim = Rect::new(9.0, 9.0, 9.0 + 288.0, 9.0 + 432.0);
+        let g = crate::pdfcore::PageGeom {
+            id: (1, 0),
+            media: Rect::new(0.0, 0.0, 306.0, 450.0),
+            trim,
+            bleed: Rect::new(0.0, 0.0, 306.0, 450.0),
+            has_bleed_box: true,
+            rotate: 0,
+        };
+        plan(&Inputs { job: &job, pages: &[g] }).unwrap()
+    }
+
+    /// Distinct trim edges along one axis, sorted.
+    fn edges(v: &[Placed], x: bool) -> Vec<f64> {
+        let mut e: Vec<f64> = v.iter().map(|p| if x { p.trim.x0 } else { p.trim.y0 }).collect();
+        e.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        e.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        e
+    }
+
+    #[test]
+    fn gutter_x_and_y_apply_separately() {
+        let base = "[sheet]\nwidth = 20\nheight = 14\nmargin_top = 0\nmargin_bottom = 0\nmargin_left = 0\nmargin_right = 0\ngripper = 0\n\
+                    [press]\nwork_style = \"single\"\n[marks]\ntrim = false\nbleed = false\nslug = false\n[marks.signature]\nenabled = false\n\
+                    [colorbar]\nenabled = false\n[layout]\nallow_rotation = false\nmixed_rotation = false\n";
+        let p = flat_plan(&format!("{base}gutter = 0.25\ngutter_x = 1.0\ngutter_y = 0.5\n"));
+        let f = &p.sheets[0].front;
+        let xs = edges(f, true);
+        let ys = edges(f, false);
+        assert!(xs.len() >= 2 && ys.len() >= 2, "{} pieces", f.len());
+        // neighbouring trims: page size + gap
+        assert!((xs[1] - xs[0] - (288.0 + 72.0)).abs() < 1e-6, "x step {}", xs[1] - xs[0]);
+        assert!((ys[1] - ys[0] - (432.0 + 36.0)).abs() < 1e-6, "y step {}", ys[1] - ys[0]);
+
+        // only gutter_y set: x falls back to gutter
+        let p = flat_plan(&format!("{base}gutter = 0.25\ngutter_y = 0.5\n"));
+        let f = &p.sheets[0].front;
+        assert!((edges(f, true)[1] - edges(f, true)[0] - (288.0 + 18.0)).abs() < 1e-6);
+        assert!((edges(f, false)[1] - edges(f, false)[0] - (432.0 + 36.0)).abs() < 1e-6);
+
+        // nothing set: 2 × bleed both ways
+        let p = flat_plan(base);
+        let f = &p.sheets[0].front;
+        assert!((edges(f, true)[1] - edges(f, true)[0] - (288.0 + 18.0)).abs() < 1e-6);
+        assert!((edges(f, false)[1] - edges(f, false)[0] - (432.0 + 18.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn arrange_uses_both_gaps() {
+        // 10 × 10 area, 2 × 2 blocks, 1 across and 0.5 down: 3 columns, 4 rows
+        let (s, _) = arrange(10.0, 10.0, 2.0, 2.0, Gap2 { x: 1.0, y: 0.5 }, false, false);
+        assert_eq!(s.len(), 12);
+        let mut xs: Vec<f64> = s.iter().map(|p| p.x).collect();
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        xs.dedup();
+        let mut ys: Vec<f64> = s.iter().map(|p| p.y).collect();
+        ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        ys.dedup();
+        assert_eq!(xs, vec![0.0, 3.0, 6.0]);
+        assert_eq!(ys, vec![0.0, 2.5, 5.0, 7.5]);
     }
 }

@@ -328,6 +328,26 @@ For each it tries every fold direction and keeps the shop-standard layout: page 
 heads together at the head folds. Spine folds are butted (no bleed across a fold, `grind` adds space for
 milling). Head and face folds get `layout.fold_gap`, which defaults to 2 × bleed.
 
+**Spacing, across and down.** Each of the three gaps can be set once for both directions, or
+split by direction. A `_x` key (across the sheet) or `_y` key (down the sheet) overrides the
+plain value in that direction only:
+
+| Setting | Both directions | Across | Down | Used for |
+|---|---|---|---|---|
+| Gutter | `gutter` | `gutter_x` | `gutter_y` | flat and cut & stack: between neighbouring trims |
+| Fold gap | `fold_gap` | `fold_gap_x` | `fold_gap_y` | inside a signature: face folds (between page columns) and head folds (between page rows) |
+| Block gap | `block_gap` | `block_gap_x` | `block_gap_y` | between whole signatures on the sheet |
+
+```toml
+[layout]
+gutter   = 0.125     # both ways…
+gutter_x = 0.25      # …but 0.25 between columns
+```
+
+Anything not set is 2 × bleed. Gutter and block gaps follow the sheet. Fold gaps are measured with
+the signature's pages upright, so when a signature is turned 90° to fit, `fold_gap_x` runs down the
+sheet; the log says when that happens.
+
 `binding.signature_pages = 0` (auto) tries 32/16/8/4 and keeps whatever needs the fewest sheets;
 a 40-page book on a 40×28 sheet becomes 32pp + 8pp, for example. Set 4/8/16/32 to force a size.
 

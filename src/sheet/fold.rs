@@ -116,12 +116,13 @@ fn fold_sequence(cols: usize, rows: usize) -> Vec<char> {
 }
 
 /// A folded signature of `pages` pages for a page of `pw × ph` (display size).
-/// `spine_gap` goes on spine folds, `fold_gap` on head/face folds.
+/// `spine_gap` goes on spine folds, `fold_gap` on head/face folds:
+/// `.0` between page columns, `.1` between page rows.
 ///
 /// Every combination of fold directions is simulated; the layout kept is the
 /// one with page 1 on the front, the most heads meeting at interior folds
 /// (heads-to-heads, the shop standard) and page 1 upright.
-pub fn signature(pages: usize, pw: f64, ph: f64, edge: Edge, spine_gap: f64, fold_gap: f64, lip: Lip) -> Template {
+pub fn signature(pages: usize, pw: f64, ph: f64, edge: Edge, spine_gap: f64, fold_gap: (f64, f64), lip: Lip) -> Template {
     let (cols, rows) = grid_for(pages).expect("unsupported signature size");
     let nfolds = fold_sequence(cols, rows).len();
     let mut best: Option<(i64, Template)> = None;
@@ -161,7 +162,7 @@ fn score(t: &Template) -> i64 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_signature(pages: usize, cols: usize, rows: usize, variant: u32, pw: f64, ph: f64, edge: Edge, spine_gap: f64, fold_gap: f64, lip: Lip) -> Template {
+fn build_signature(pages: usize, cols: usize, rows: usize, variant: u32, pw: f64, ph: f64, edge: Edge, spine_gap: f64, fold_gap: (f64, f64), lip: Lip) -> Template {
     let n = cols * rows;
     let cell = |idx: usize| ((idx % cols) as f64, (idx / cols) as f64);
 
@@ -277,13 +278,13 @@ fn build_signature(pages: usize, cols: usize, rows: usize, variant: u32, pw: f64
 
     let mut col_x = vec![max_rows(&|j| lip_at(0, j, (-1, 0))); cols];
     for k in 1..cols {
-        let gap = if is_spine(k - 1, k as f64, 0.5) { spine_gap } else { fold_gap };
+        let gap = if is_spine(k - 1, k as f64, 0.5) { spine_gap } else { fold_gap.0 };
         let extra = max_rows(&|j| lip_at(k - 1, j, (1, 0)) + lip_at(k, j, (-1, 0)));
         col_x[k] = col_x[k - 1] + cw + gap + extra;
     }
     let mut row_y = vec![max_cols(&|i| lip_at(i, 0, (0, -1))); rows];
     for k in 1..rows {
-        let gap = if is_spine((k - 1) * cols, 0.5, k as f64) { spine_gap } else { fold_gap };
+        let gap = if is_spine((k - 1) * cols, 0.5, k as f64) { spine_gap } else { fold_gap.1 };
         let extra = max_cols(&|i| lip_at(i, k - 1, (0, 1)) + lip_at(i, k, (0, -1)));
         row_y[k] = row_y[k - 1] + ch + gap + extra;
     }
@@ -336,7 +337,7 @@ mod tests {
     }
 
     fn check_signature(pages: usize, edge: Edge) {
-        let t = signature(pages, 100.0, 140.0, edge, 0.0, 0.0, Lip::NONE);
+        let t = signature(pages, 100.0, 140.0, edge, 0.0, (0.0, 0.0), Lip::NONE);
         // every page exactly once
         let mut seen: Vec<usize> = t.faces.iter().map(|f| f.local_page).collect();
         seen.sort();
@@ -366,7 +367,7 @@ mod tests {
     #[test]
     fn four_page_folio_left_bound() {
         // classic: front = 4 | 1, back = 2 | 3 (1-based)
-        let t = signature(4, 100.0, 140.0, Edge::Left, 0.0, 0.0, Lip::NONE);
+        let t = signature(4, 100.0, 140.0, Edge::Left, 0.0, (0.0, 0.0), Lip::NONE);
         let (x1, _) = pos(&t, Side::Front, 0);
         let (x4, _) = pos(&t, Side::Front, 3);
         assert!(x4 < x1, "page 4 left of page 1 on the front");
@@ -384,9 +385,27 @@ mod tests {
     }
 
     #[test]
+    fn fold_gap_x_and_y_are_separate() {
+        // 16pp: 4 columns × 2 rows a side. Columns alternate spine / face folds; the rows meet at a head fold.
+        let t = signature(16, 100.0, 140.0, Edge::Left, 0.0, (30.0, 10.0), Lip::NONE);
+        let front: Vec<&Face> = t.faces.iter().filter(|f| f.side == Side::Front).collect();
+        let mut xs: Vec<f64> = front.iter().map(|f| f.trim.x0).collect();
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        xs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        let mut ys: Vec<f64> = front.iter().map(|f| f.trim.y0).collect();
+        ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        ys.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        let col_gaps: Vec<f64> = xs.windows(2).map(|w| w[1] - w[0] - 100.0).collect();
+        assert!(col_gaps.iter().any(|g| (g - 30.0).abs() < 1e-6), "face fold uses fold_gap.0: {col_gaps:?}");
+        assert!(col_gaps.iter().all(|g| g.abs() < 1e-6 || (g - 30.0).abs() < 1e-6), "{col_gaps:?}");
+        assert_eq!(ys.len(), 2);
+        assert!((ys[1] - ys[0] - 140.0 - 10.0).abs() < 1e-6, "head fold uses fold_gap.1: {}", ys[1] - ys[0] - 140.0);
+    }
+
+    #[test]
     fn conjugates_across_spine_sum_to_n_plus_1() {
         for p in [4, 8, 16, 32] {
-            let t = signature(p, 100.0, 140.0, Edge::Left, 10.0, 30.0, Lip::NONE);
+            let t = signature(p, 100.0, 140.0, Edge::Left, 10.0, (30.0, 30.0), Lip::NONE);
             // with spine_gap 10 and fold_gap 30, neighbours 10 apart share a spine
             let mut pairs = 0;
             for a in &t.faces {
@@ -404,7 +423,7 @@ mod tests {
     #[test]
     fn eight_page_has_heads_together() {
         // 8pp: two rows, one row upside-down, heads meeting at the middle fold
-        let t = signature(8, 100.0, 140.0, Edge::Left, 0.0, 0.0, Lip::NONE);
+        let t = signature(8, 100.0, 140.0, Edge::Left, 0.0, (0.0, 0.0), Lip::NONE);
         let mut upright = 0;
         let mut inverted = 0;
         for f in t.faces.iter().filter(|f| f.side == Side::Front) {
@@ -418,18 +437,18 @@ mod tests {
     #[test]
     fn lip_goes_on_the_chosen_half() {
         // 4pp folio, front = 4 | 1: low folio (pages 1,2) is the right half
-        let low = signature(4, 100.0, 140.0, Edge::Left, 0.0, 0.0, Lip { side: LipSide::Low, amount: 18.0 });
+        let low = signature(4, 100.0, 140.0, Edge::Left, 0.0, (0.0, 0.0), Lip { side: LipSide::Low, amount: 18.0 });
         assert_eq!(low.w, 218.0);
         let p1 = low.faces.iter().find(|f| f.local_page == 0).unwrap();
         let p4 = low.faces.iter().find(|f| f.local_page == 3).unwrap();
         assert_eq!((p4.trim.x0, p1.trim.x1), (0.0, 200.0), "lip beyond page 1's face");
-        let high = signature(4, 100.0, 140.0, Edge::Left, 0.0, 0.0, Lip { side: LipSide::High, amount: 18.0 });
+        let high = signature(4, 100.0, 140.0, Edge::Left, 0.0, (0.0, 0.0), Lip { side: LipSide::High, amount: 18.0 });
         let p4 = high.faces.iter().find(|f| f.local_page == 3).unwrap();
         assert_eq!(p4.trim.x0, 18.0, "lip beyond page 4's face");
         // 16pp: face folds between two low-folio pages get the lip on both sides
         for p in [8, 16, 32] {
-            let base = signature(p, 100.0, 140.0, Edge::Left, 0.0, 10.0, Lip::NONE);
-            let t = signature(p, 100.0, 140.0, Edge::Left, 0.0, 10.0, Lip { side: LipSide::Low, amount: 5.0 });
+            let base = signature(p, 100.0, 140.0, Edge::Left, 0.0, (10.0, 10.0), Lip::NONE);
+            let t = signature(p, 100.0, 140.0, Edge::Left, 0.0, (10.0, 10.0), Lip { side: LipSide::Low, amount: 5.0 });
             assert!(t.w > base.w || t.h > base.h, "{p}pp grows");
             // every low-folio page has ≥ 5 of paper (or a 10+10 fold gap) beyond its face
             for f in t.faces.iter().filter(|f| f.local_page < p / 2 && f.side == Side::Front) {
